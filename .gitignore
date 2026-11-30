@@ -8,8 +8,10 @@ venv/
 # Runtime state (generated, not source — see server/README.md)
 server/state.json
 server/overrides.json
+server/calibration.json
 **/state.json
 **/overrides.json
+**/calibration.json
 
 # Frontend (in case web/ ends up with a build step)
 web/node_modules/

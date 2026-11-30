@@ -1,15 +1,17 @@
 import ipaddress
 import logging
 import os
+import time
 
 from flask import Flask, jsonify, request, send_from_directory
 from hunt.config import load_config
 from hunt.logging_setup import configure_logging
 from hunt.netinfo import ip_to_mac
 from hunt.state import GameStore
-from hunt.proximity import describe
+from hunt.proximity import describe, STALE_AFTER_S, BAND_ORDER
 from hunt.progression import Progression
 from hunt.challenges import build
+from hunt.calibration import CalibrationStore
 
 WEB_DIR = os.environ.get("WEB_DIR", os.path.join(os.path.dirname(__file__), "..", "frontend", "dist"))
 
@@ -51,6 +53,7 @@ def create_app():
     config = load_config()
 
     store = GameStore(treasure_macs = config["treasure_macs"])
+    calibration = CalibrationStore(path=os.environ.get("CALIBRATION_PATH", "calibration.json"))
     NODES = ["A", "B", "C"]
     progression = Progression(NODES)
 
@@ -215,6 +218,54 @@ def create_app():
         logger.info("admin reset challenge mac=%s node=%s", mac, node)
         return jsonify({"ok": True})
 
+    # Capture one calibration sample: "this mac is standing distance_m
+    # away from this node right now." Uses the mac's live RSSI reading,
+    # not a value typed in by hand.
+    @app.post("/admin/<node>/calibrate/sample")
+    def admin_calibrate_sample(node):
+        data = request.get_json(silent=True) or {}
+        mac = data.get("mac")
+        distance_m = data.get("distance_m")
+
+        if not isinstance(mac, str):
+            return jsonify({"error": "bad_mac"}), 400
+        if not isinstance(distance_m, (int, float)) or distance_m <= 0:
+            return jsonify({"error": "bad_distance"}), 400
+
+        reading = store.get_readings(node).get(mac.lower())
+        if reading is None or time.time() - reading["received_at"] > STALE_AFTER_S:
+            return jsonify({"error": "no_signal"}), 404
+
+        calibration.add_sample(node, distance_m, reading["rssi"])
+        logger.info("admin calibration sample node=%s mac=%s distance_m=%s", node, mac, distance_m)
+        return jsonify({"ok": True, **calibration.view(node)})
+
+    # Set this node's hot/warm/cool/cold band cutoffs, captured one per
+    # step of a guided walk (the frontend stages all 4 readings client
+    # side and submits them together here).
+    @app.post("/admin/<node>/calibrate/bands")
+    def admin_calibrate_bands(node):
+        data = request.get_json(silent=True) or {}
+        bands = {band: data.get(band) for band in BAND_ORDER}
+
+        if any(not isinstance(v, (int, float)) for v in bands.values()):
+            return jsonify({"error": "bad_bands"}), 400
+
+        try:
+            calibration.set_bands(node, bands)
+        except ValueError as e:
+            return jsonify({"error": "bad_order", "message": str(e)}), 400
+
+        logger.info("admin set bands node=%s bands=%s", node, bands)
+        return jsonify({"ok": True, **calibration.view(node)})
+
+    # Drop a node's calibration back to the uncalibrated defaults.
+    @app.post("/admin/<node>/calibrate/reset")
+    def admin_calibrate_reset(node):
+        calibration.reset(node)
+        logger.info("admin calibration reset node=%s", node)
+        return jsonify({"ok": True, **calibration.view(node)})
+
     # Get the description of minigame at specific node
     @app.get("/api/challenge/<node>")
     def get_challenge(node):
@@ -291,6 +342,7 @@ def create_app():
             "teams": store.teams(),
             # only nodes with a configured challenge support /admin/<node>/reset
             "challenge_nodes": sorted(challenges.keys()),
+            "calibration": {node: calibration.view(node) for node in NODES},
         })
 
     @app.get("/admin")
@@ -316,7 +368,7 @@ def create_app():
 
         if node is not None:
             reading = store.get_readings(node).get(team["mac"])
-            distance = describe(reading)
+            distance = describe(reading, calibration.view(node))
         
         return jsonify({
             "team": team["name"], 
