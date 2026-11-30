@@ -24,10 +24,13 @@ class DistThreshold(Challenge):
     FAR_BANDS = ["cold", "cool"] # Rounds 1 and 3.
     NEAR_BANDS = ["warm", "hot", "at node"]
 
-    def __init__(self, config: dict, node, store: GameStore):
+    def __init__(self, config: dict, node, store: GameStore, calibration=None):
         self.config = config
         self.node = node
         self.store = store
+        # optional per-node CalibrationStore -- same fallback-to-defaults
+        # shape describe() already has when no model is given
+        self.calibration = calibration
 
         # Check if received node or team mac addrs and rssi strengths.
         if self.node is None or self.store is None:
@@ -69,7 +72,8 @@ class DistThreshold(Challenge):
 
     # Dist Threshold Game
     def _game_loop(self, t, token, now):
-        info = describe(self._reading(token), now=now)
+        model = self.calibration.view(self.node) if self.calibration else None
+        info = describe(self._reading(token), model, now=now)
 
         fresh = info["status"] == "ok"
         level = info.get("level")
