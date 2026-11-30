@@ -6,6 +6,12 @@
 async function poll() {
   const res = await fetch("/admin/status");
   const data = await res.json();
+
+  // skip re-rendering while an input/select inside #out has focus
+  const el = document.activeElement;
+  const editing = el && document.getElementById("out").contains(el) && el.tagName !== "BUTTON";
+  if (editing) return;
+
   render(data);
 }
 
