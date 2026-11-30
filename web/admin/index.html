@@ -1,5 +1,39 @@
 <!doctype html>
 <title>Admin (test)</title>
+<style>
+  body {
+    font-family: system-ui, sans-serif;
+    max-width: 48rem;
+    margin: 2rem auto;
+    padding: 0 1rem;
+    line-height: 1.4;
+  }
+  h1 { margin-bottom: 1.5rem; }
+  h2 { margin: 0 0 0.75rem; }
+  h3 { margin: 0 0 0.5rem; font-size: 1rem; }
+  table {
+    border-collapse: collapse;
+    width: 100%;
+  }
+  th, td {
+    border: 1px solid #8888;
+    padding: 0.35rem 0.6rem;
+    text-align: left;
+  }
+  .node-card {
+    border: 1px solid #8888;
+    border-radius: 0.5rem;
+    padding: 1rem 1.25rem;
+    margin-bottom: 1.5rem;
+  }
+  .calibration {
+    margin-top: 1rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid #8888;
+  }
+  .calibration > div { margin-bottom: 0.5rem; }
+  button, select, input { font: inherit; cursor: pointer; }
+</style>
 <h1>Admin status</h1>
 <div id="out">loading...</div>
 <script>
@@ -31,7 +65,7 @@ function render(data) {
   const allNodes = new Set([...Object.keys(data.nodes), ...Object.keys(data.calibration || {})]);
 
   for (const node of [...allNodes].sort()) {
-    html += "<h2>Node " + node + "</h2><table border=1>";
+    html += "<div class='node-card'><h2>Node " + node + "</h2><table>";
     html += "<tr><th>MAC</th><th>RSSI</th><th>age (s)</th></tr>";
     const readings = data.nodes[node] || {};
     for (const mac of Object.keys(readings)) {
@@ -40,11 +74,17 @@ function render(data) {
       html += "<tr><td>" + mac + "</td><td>" + r.rssi + "</td><td>" + age + "</td></tr>";
     }
     html += "</table>";
-    html += calibrationControls(node, readings, data.calibration && data.calibration[node]);
+    const cal = data.calibration && data.calibration[node];
+    if (cal) {
+      html += "<div class='calibration'><h3>Calibration</h3>";
+      html += calibrationControls(node, readings, cal);
+      html += "</div>";
+    }
+    html += "</div>";
   }
 
   // Changed Teams table to add deregister button. KM
-  html += "<h2>Teams</h2><table border=1>";
+  html += "<h2>Teams</h2><table>";
   html += "<tr><th>Name</th><th>MAC</th><th>Action</th><th>Reset node</th></tr>";
 
   for (const t of data.teams) {
@@ -168,8 +208,7 @@ function cancelBandWizard(node){
   render(lastData);
 }
 
-// Drops a node's calibration (bands and distance samples) back to the
-// uncalibrated defaults.
+// Drops a node's calibration back to the uncalibrated defaults.
 async function calibrateReset(node){
   if (!confirm("Reset calibration for node " + node + "?")){
     return;
