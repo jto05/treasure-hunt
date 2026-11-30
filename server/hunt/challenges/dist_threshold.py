@@ -4,21 +4,25 @@ import threading
 
 from .base import Challenge
 from ..state import GameStore
-from ..proximity import STALE_AFTER_S
+from ..proximity import describe
 
 class DistThreshold(Challenge):
     """
-    Dist Threshold: The team is given a distance they need to move away 
-    from or closer to the node. They have 10 seconds to reach it.
+    Dist Threshold: In this minigame, the team is told to either get
+    further from or closer to the node by reaching a random "band"
+    within 7 seconds. The thresholds for these bands are in proximity.py
 
-    When the threshold is reached, the button to progres becomes available.
-    
-    If the team misses the deadline, they must wait 5 seconds as a penalty
-    before they can try again.
+    For the first and third round, the target band is either "cold" or 
+    "cool". For the second round, the target band is either "warm",
+    "hot", or "at_node".
 
-    This goes on for 3 rounds in which each round will have a random RSSI
-    threshold to get above or below.
+    When this threshold is reached, the button to progress to the next
+    round becomes available. If the team is unable to complete the task,
+    they must wait 5 seconds as a penalty before they can try again.
     """
+
+    FAR_BANDS = ["cold", "cool"] # Rounds 1 and 3.
+    NEAR_BANDS = ["warm", "hot", "at node"]
 
     def __init__(self, config: dict, node, store: GameStore):
         self.config = config
@@ -29,20 +33,14 @@ class DistThreshold(Challenge):
         if self.node is None or self.store is None:
             raise ValueError("dist_threshold: needs node and store")
 
-        # Keep thresshold reasonable.
+        # Set rounds.
         self.rounds = int(self.config.get("rounds", 3))
-        self.min_rssi = float(self.config.get("min_rssi", -100))
-        self.max_rssi = float(self.config.get("max_rssi", -25))
 
         if self.rounds != 3:
             raise ValueError("dist_threshold: rounds must be 3")
 
-        if not -100 <= self.min_rssi <= self.max_rssi <= -25:
-            raise ValueError("dist_threshold: RSSI range must be between -100 and -25 dBm")
-
-
-        # Set time limit to 10s and penalty to 5s.
-        self.time_limit = float(self.config.get("time_limit", 10))
+        # Set time limit to 7s and penalty to 5s.
+        self.time_limit = float(self.config.get("time_limit", 7))
         self.penalty = float(self.config.get("penalty", 5))
         if self.time_limit <= 0:
             raise ValueError("dist_threshold: time_limit must be > 0")
@@ -57,11 +55,8 @@ class DistThreshold(Challenge):
     # ---- helpers -------------------------------------------------------
 
     # Check if threshold has been reached.
-    def _is_met(self, rssi, t):
-        if t["direction"] == "over":
-            return rssi >= t["threshold"]
-
-        return rssi <= t["threshold"]
+    def _is_met(self, level, t):
+        return level == t["target"]
 
     # Get node rssi readings to phone.
     def _reading(self, token):
@@ -74,19 +69,16 @@ class DistThreshold(Challenge):
 
     # Dist Threshold Game
     def _game_loop(self, t, token, now):
-        reading = self._reading(token)
+        info = describe(self._reading(token), now=now)
 
-        # Check if signal is active.
-        fresh = (reading is not None and now - reading["received_at"] <= STALE_AFTER_S)
-
-        # Set current rssi measurement and threshold met status.
-        rssi = reading["rssi"] if fresh else None
-        met = fresh and self._is_met(rssi, t)
+        fresh = info["status"] == "ok"
+        level = info.get("level")
+        met = fresh and self._is_met(level, t)
 
         # Update status.
         t["latest"] = {
             "signal": "ok" if fresh else "no_signal",
-            "rssi": rssi,
+            "level": level,
             "met": met,
         }
 
@@ -103,7 +95,7 @@ class DistThreshold(Challenge):
         if t["state"] != "running":
             return
 
-        # Set deadline to be 10s after round start.
+        # Set deadline to be 7s after round start.
         deadline = t["started_at"] + self.time_limit
 
         # Team reached threshold before time expired.
@@ -129,11 +121,11 @@ class DistThreshold(Challenge):
             "done": state == "done",
             "state": state,
             "can_press": state == "reached",
-            "direction": t["direction"],
-            "threshold": t["threshold"],
-            "instruction": ("Time to run!"),
+            "direction": t["direction"],  # Far or near node.
+            "target": t["target"],        # Level name.
+            "instruction": ("Time to move!"),
             "signal": signal["signal"],
-            "rssi": (round(signal["rssi"], 1) if signal["rssi"] is not None else None)
+            "level": signal["level"],
         }
 
         # Reset times.
@@ -161,21 +153,21 @@ class DistThreshold(Challenge):
         return view
 
     def _start_round(self, t, now):
-        if t["round"] == 1:
-            direction = "over"
-        elif t["round"] == 2:
-            direction = "under"
+        if t["round"] == 2:
+            direction = "near"
+            target = random.choice(self.NEAR_BANDS)
         else:
-            direction = "over"
+            direction = "far"
+            target = random.choice(self.FAR_BANDS)
 
-        t["threshold"] = random.randint(int(self.min_rssi), int(self.max_rssi))
         t["direction"] = direction
+        t["target"] = target
         t["state"] = "running"
         t["started_at"] = now
         t["penalty_until"] = None
         t["latest"] = {
             "signal": "no_signal",
-            "rssi": None,
+            "level": None,
             "met": False,
         }
 
@@ -198,11 +190,12 @@ class DistThreshold(Challenge):
                     "state": "running",
                     "started_at": now,
                     "penalty_until": None,
-                    "threshold": None,
+                    "target": None,
                     "direction": None,
-                    "latest": {"signal": "no_signal", 
-                               "rssi": None,
-                                 "met": False
+                    "latest": {
+                        "signal": "no_signal", 
+                        "level": None,
+                        "met": False
                     },
                 }
                 self._teams[token] = t

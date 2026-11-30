@@ -1,9 +1,10 @@
-import {useEffect, useState} from "react";
+import {useEffect, useRef, useState} from "react";
 import "./DistThreshold.css";
 
 export default function DistThreshold({challenge, node, onDone, onNotRegistered}){
     const [view, setView] = useState(challenge);
     const [feedback, setFeedback] = useState(" ");
+    const doneCalled = useRef(false);
 
     
     useEffect(() => {
@@ -11,12 +12,21 @@ export default function DistThreshold({challenge, node, onDone, onNotRegistered}
 
         // Attempt to start challenge. Run checks.
         async function poll(){
-            const res = await fetch(`/api/challenge/${node}/start`, {method: "POST"});
-            if (res.status === 401) return onNotRegistered?.();
-            const data = await res.json();
-            if (canceled || data.error) return;
-            setView(data);
-            if (data.done) onDone?.();
+            try{
+                const res = await fetch(`/api/challenge/${node}/start`, {method: "POST"});
+                if (res.status === 401) return onNotRegistered?.();
+                const data = await res.json();
+                if (canceled || data.error) return;
+                setView(data);
+                if (data.done && !doneCalled.current) {
+                    doneCalled.current = true;
+                    canceled = true; // Stop polling so onDone only fires once.
+                    onDone?.();
+                } 
+            } catch {
+                // Try again next tick.
+            }
+            
         }
 
         // Start challenge.
@@ -34,14 +44,20 @@ export default function DistThreshold({challenge, node, onDone, onNotRegistered}
     // When button is pressed, move to next round or end challenge.
     async function handlePress(){
         setFeedback(" ") // Clear feedback.
-        // Call submit function.
-        const res = await fetch(`/api/challenge/${node}/submit`, {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({}),
-        });
-        if (res.status ===401) return onNotRegistered?.();
-        const data = await res.json(); // Server response.
+
+        let data;
+        try{
+            // Call submit function.
+            const res = await fetch(`/api/challenge/${node}/submit`, {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({}),
+            });
+            if (res.status === 401) return onNotRegistered?.();
+            data = await res.json(); // Server response.
+        } catch {
+            return setFeedback("Connection problem. Try again.")
+        }
 
         // Update team on current state.
         if (data.error === "locked") return setFeedback("Failed! Wait penalty out.");
@@ -51,7 +67,10 @@ export default function DistThreshold({challenge, node, onDone, onNotRegistered}
         // On completed challenge move on.
         if (data.done){
             setView(data);
-            onDone?.();
+            if (!doneCalled.current){
+                doneCalled.current = true;
+                onDone?.();
+            }
             return;
         } 
         setView(data); // Next round.
@@ -70,18 +89,21 @@ export default function DistThreshold({challenge, node, onDone, onNotRegistered}
                 ) : (
                     <>
                         <p>
-                            {view.instruction} Get a {view.direction === "over" ? "weaker" : "stronger"} signal of {view.threshold} dBm.
+                            {view.instruction} Get {view.direction === "far" ? "farther from" : "closer to"} the node.
+                            Get a reading of "{view.target}"!
                         </p>
-                        <p>{view.signal === "ok" ? `Current signal: ${view.rssi} dBm` : "No signal"}</p>
+                        <p>
+                            Currently: {view.signal === "ok" ? view.level : "no signal"}
+                        </p>
                         {view.state === "running" && (
                             <p className="challenge-timer">{Math.ceil(view.remaining)}s</p>
                         )}
                     </>
                 )}
 
-                {view.can_press && view.met &&(
+                {view.can_press &&(
                     <button className="challenge-button" onClick={handlePress}>
-                        Made it!
+                        Target reached!
                     </button>
                 )}
                 <p className="challenge-feedback">{feedback}</p>
