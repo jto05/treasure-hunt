@@ -12,14 +12,14 @@
       "required_correct": 5,
       "retry_cooldown_s": 10,
       "questions": [
-        {"question": "Which media access protocol does classic Ethernet use?", "choices": ["CSMA/CA", "CSMA/CD", "Token passing", "Synchronous TDM"], "answer": "CSMA/CD"},
-        {"question": "In the OSI model, the unit of data at the Data Link layer is called a...", "choices": ["Packet", "Message", "Frame", "Segment"], "answer": "frame"},
-        {"question": "Which 802.11 interframe space has the HIGHEST priority?", "choices": ["DIFS", "PIFS", "SIFS"], "answer": "SIFS"},
-        {"question": "192.168.1.10 is in which IP address class?", "choices": ["Class A", "Class B", "Class C", "Class D"], "answer": "Class C"},
-        {"question": "How big is an ATM cell (in bytes)?", "choices": ["48", "53", "64", "1500"], "answer": "53"},
-        {"question": "What's the flag bit pattern used by HDLC and PPP?", "choices": ["11111111", "01111110", "10101010", "01111111"], "answer": "01111110"},
-        {"question": "Link-state routing computes shortest paths using which algorithm?", "choices": ["Bellman-Ford", "Spanning tree", "Dijkstra", "Split horizon"], "answer": "dijkstra"},
-        {"question": "SOCK_DGRAM is the socket type for which protocol?", "choices": ["TCP", "UDP", "Raw link-layer", "Unix pipes"], "answer": "UDP"}
+        {"question": "What does IP stand for?", "choices": ["Internet Protocol", "Internal Port", "Input Packet", "Instant Ping"], "answer": "Internet Protocol"},
+        {"question": "How many layers are in the OSI model?", "choices": ["3", "5", "7", "10"], "answer": "7"},
+        {"question": "Which one is wireless?", "choices": ["Ethernet", "Wi-Fi", "Fiber", "Coax"], "answer": "Wi-Fi"},
+        {"question": "Which device connects different networks together?", "choices": ["Router", "Keyboard", "Monitor", "Printer"], "answer": "Router"},
+        {"question": "Bandwidth is measured in...", "choices": ["Bits per second", "Meters", "Volts", "Degrees"], "answer": "Bits per second"},
+        {"question": "CRC and checksums are used to detect...", "choices": ["Errors", "Viruses", "Users", "Passwords"], "answer": "Errors"},
+        {"question": "Unicast sends a packet to how many receivers?", "choices": ["One", "All", "None", "A group"], "answer": "One"},
+        {"question": "Which is more reliable: TCP or UDP?", "choices": ["TCP", "UDP"], "answer": "TCP"}
       ]
     },
     "B": {"type": "dist_threshold", "rounds": 3, "min_rssi": -100, "max_rssi": -25, "time_limit": 10, "penalty": 5},
