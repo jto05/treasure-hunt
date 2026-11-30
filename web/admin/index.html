@@ -13,16 +13,21 @@ function render(data) {
   const now = Date.now() / 1000;
   let html = "";
 
-  for (const node of Object.keys(data.nodes).sort()) {
+  // union with calibration's keys so a node shows up (with calibration
+  // controls) even before it's ever reported a live reading
+  const allNodes = new Set([...Object.keys(data.nodes), ...Object.keys(data.calibration || {})]);
+
+  for (const node of [...allNodes].sort()) {
     html += "<h2>Node " + node + "</h2><table border=1>";
     html += "<tr><th>MAC</th><th>RSSI</th><th>age (s)</th></tr>";
-    const readings = data.nodes[node];
+    const readings = data.nodes[node] || {};
     for (const mac of Object.keys(readings)) {
       const r = readings[mac];
       const age = (now - r.received_at).toFixed(1);
       html += "<tr><td>" + mac + "</td><td>" + r.rssi + "</td><td>" + age + "</td></tr>";
     }
     html += "</table>";
+    html += calibrationControls(node, readings, data.calibration && data.calibration[node]);
   }
 
   // Changed Teams table to add deregister button. KM
@@ -45,6 +50,119 @@ function render(data) {
   html += "</table>";
 
   document.getElementById("out").innerHTML = html;
+}
+
+// Builds the calibration panel for one node: current fitted curve +
+// in-range distance, captured samples, and the capture/in-range/reset
+// controls. Samples are captured from a mac's live RSSI reading -- never
+// typed in by hand -- so the mac dropdown only ever lists macs this node
+// is currently hearing.
+function calibrationControls(node, readings, cal){
+  if (!cal) return "";
+
+  const macs = Object.keys(readings);
+  const macId = "cal-mac-" + node;
+  const distId = "cal-dist-" + node;
+  const inRangeId = "cal-inrange-" + node;
+
+  let html = "<div><strong>Calibration: </strong>";
+  html += cal.calibrated
+    ? "fit rssi_at_1m=" + cal.rssi_at_1m.toFixed(1) + " dBm, n=" + cal.path_loss_exponent.toFixed(2)
+    : "using defaults";
+  html += " -- in range within " + cal.in_range_distance_m.toFixed(1) + "m (rssi > " + cal.in_range_rssi.toFixed(1) + " dBm)";
+  html += "</div>";
+
+  if (cal.samples.length > 0) {
+    html += "<ul>";
+    for (const s of cal.samples) {
+      html += "<li>" + s.distance_m + "m -> " + s.rssi.toFixed(1) + " dBm</li>";
+    }
+    html += "</ul>";
+  }
+
+  html += "<div>";
+  if (macs.length > 0) {
+    html += "<select id='" + macId + "'>";
+    for (const mac of macs) {
+      html += "<option value='" + mac + "'>" + mac + "</option>";
+    }
+    html += "</select> ";
+  } else {
+    html += "(no live devices on this node) ";
+  }
+  html += "<input id='" + distId + "' type='number' step='0.1' min='0.1' placeholder='distance (m)' size='6'> ";
+  html += "<button" + (macs.length === 0 ? " disabled" : "") + " onclick=\"calibrateSample('" + node + "', '" + macId + "', '" + distId + "')\">Capture sample</button>";
+  html += "</div>";
+
+  html += "<div>";
+  html += "<input id='" + inRangeId + "' type='number' step='0.1' min='0.1' placeholder='in-range distance (m)' size='6'> ";
+  html += "<button onclick=\"calibrateInRange('" + node + "', '" + inRangeId + "')\">Set in-range distance</button> ";
+  html += "<button onclick=\"calibrateReset('" + node + "')\">Reset calibration</button>";
+  html += "</div>";
+
+  return html;
+}
+
+// Captures one calibration sample for a node, using the selected mac's
+// live RSSI reading (the server looks it up -- not sent from here).
+async function calibrateSample(node, macId, distId){
+  const mac = document.getElementById(macId).value;
+  const distance_m = parseFloat(document.getElementById(distId).value);
+  if (!distance_m || distance_m <= 0) {
+    alert("Enter a distance in meters first.");
+    return;
+  }
+
+  const res = await fetch("/admin/" + node + "/calibrate/sample", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({mac, distance_m})
+  });
+
+  if (!res.ok){
+    const data = await res.json().catch(() => ({}));
+    alert("Unable to capture sample: " + (data.error || res.status));
+    return;
+  }
+
+  await poll();
+}
+
+// Sets the in-range distance (meters) a node's fitted curve uses to
+// compute its in-range RSSI cutoff.
+async function calibrateInRange(node, inRangeId){
+  const distance_m = parseFloat(document.getElementById(inRangeId).value);
+  if (!distance_m || distance_m <= 0) {
+    alert("Enter an in-range distance in meters first.");
+    return;
+  }
+
+  const res = await fetch("/admin/" + node + "/calibrate/in-range", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({distance_m})
+  });
+
+  if (!res.ok){
+    const data = await res.json().catch(() => ({}));
+    alert("Unable to set in-range distance: " + (data.error || res.status));
+    return;
+  }
+
+  await poll();
+}
+
+// Drops a node's calibration back to the uncalibrated defaults.
+async function calibrateReset(node){
+  if (!confirm("Reset calibration for node " + node + "?")){
+    return;
+  }
+
+  const res = await fetch("/admin/" + node + "/calibrate/reset", {method: "POST"});
+  if (!res.ok){
+    alert("Unable to reset calibration.");
+    return;
+  }
+
+  await poll();
 }
 
 // Builds the node dropdown + Reset button for one team's row.
