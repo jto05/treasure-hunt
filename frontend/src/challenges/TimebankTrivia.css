@@ -20,6 +20,7 @@
 .timebank-choice {
     font-family: "Darumadrop One", sans-serif;
     background: var(--accent);
+    color: var(--text);
     border: none;
     border-radius: .5rem;
     padding: .5rem;
