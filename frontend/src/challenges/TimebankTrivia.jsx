@@ -14,6 +14,10 @@ export default function TimebankTrivia({ challenge, node, onDone, onNotRegistere
     // server gives us a fresh authoritative time_left_s
     const deadlineRef = useRef(Date.now() + (challenge.time_left_s ?? 0) * 1000);
 
+    // same anchor pattern, for the post-failure retry cooldown
+    const retryDeadlineRef = useRef(null);
+    const [retryLeft, setRetryLeft] = useState(0);
+
     async function submitAnswer(value) {
         if (busy) return;
         setBusy(true);
@@ -79,6 +83,29 @@ export default function TimebankTrivia({ challenge, node, onDone, onNotRegistere
         submitAnswer(answer);
     }
 
+    // retry cooldown countdown, anchored the same way as the live timer
+    useEffect(() => {
+        if (view.status !== "failed") return;
+        retryDeadlineRef.current = Date.now() + view.retry_remaining_s * 1000;
+        setRetryLeft(view.retry_remaining_s);
+        const id = setInterval(() => {
+            const left = Math.max(0, (retryDeadlineRef.current - Date.now()) / 1000);
+            setRetryLeft(left);
+            if (left <= 0) clearInterval(id);
+        }, 100);
+        return () => clearInterval(id);
+    }, [view]);
+
+    async function restart() {
+        if (busy) return;
+        setBusy(true);
+        const res = await fetch(`/api/challenge/${node}/start`, { method: "POST" });
+        if (res.status === 401) return onNotRegistered?.();
+        const data = await res.json();
+        setBusy(false);
+        setView(data);
+    }
+
     if (view.status === "failed") {
         return (
             <div className="challenge">
@@ -88,6 +115,13 @@ export default function TimebankTrivia({ challenge, node, onDone, onNotRegistere
                     <p className="timebank-progress">
                         {view.correct_count} / {view.required_correct} correct
                     </p>
+                    <button
+                        className="challenge-button"
+                        disabled={busy || retryLeft > 0}
+                        onClick={restart}
+                    >
+                        {retryLeft > 0 ? `Try again in ${Math.ceil(retryLeft)}s` : "Try Again"}
+                    </button>
                 </div>
             </div>
         );
