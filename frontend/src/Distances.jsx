@@ -4,7 +4,7 @@ import Leaderboard from "./Leaderboard";
 
 // change to be on theme later
 const LABELS = {
-    here: "Here at node",
+    "at node": "Here at node",
     hot: "Hot",
     warm: "Warm",
     cool: "Cool",
