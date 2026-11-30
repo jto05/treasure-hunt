@@ -61,7 +61,7 @@ def create_app():
     # build challenges
     challenges = {}
     for node, cfg in config.get("challenges", {}).items():
-        challenges[node] = build(cfg, node, store)
+        challenges[node] = build(cfg, node, store, calibration)
     # Treasure reports the average RSSI per phone MAC address to server
     # every few seconds
     #
