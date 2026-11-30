@@ -35,6 +35,7 @@ class TimebankTrivia(Challenge):
         self.bonus_s = float(config.get("bonus_s", 5))
         # a count of correct answers, not a duration -- int, not float
         self.required_correct = int(config.get("required_correct", 5))
+        self.retry_cooldown_s = float(config.get("retry_cooldown_s", 10))
         self.questions = list(config.get("questions", []))
 
         # validate config up front so a bad config.json fails loudly at
@@ -47,6 +48,8 @@ class TimebankTrivia(Challenge):
             raise ValueError("timebank_trivia: initial_time_s must be > 0")
         if self.bonus_s < 0:
             raise ValueError("timebank_trivia: bonus_s must be >= 0")
+        if self.retry_cooldown_s < 0:
+            raise ValueError("timebank_trivia: retry_cooldown_s must be >= 0")
         for q in self.questions:
             if not q.get("question") or "answer" not in q:
                 raise ValueError("timebank_trivia: each question needs 'question' and 'answer'")
@@ -112,6 +115,7 @@ class TimebankTrivia(Challenge):
         an extra life, etc). Current default: hard terminal failure,
         mirroring how MemoryMatrix treats "done" as final."""
         team["status"] = "failed"
+        team["retry_at"] = self._now() + self.retry_cooldown_s
 
     # builds the status dict returned on every start/submit call
     def _view(self, team):
@@ -137,6 +141,7 @@ class TimebankTrivia(Challenge):
             view["time_left_s"] = max(0.0, team["deadline"] - self._now())
         elif team["status"] == "failed":
             view["failed"] = True
+            view["retry_remaining_s"] = max(0.0, team["retry_at"] - self._now())
         return view
 
     def _status_message(self, team, correct=None):
@@ -160,9 +165,15 @@ class TimebankTrivia(Challenge):
             if team is None:
                 # first time this team hits the node -- start a fresh attempt
                 team = self._teams[token] = self._new_attempt()
+            elif team["status"] == "failed":
+                # idempotent: re-calling start (a "Try Again" click, or a
+                # page refresh) only starts a new attempt once the retry
+                # cooldown has actually elapsed -- otherwise it just
+                # returns the same failed view, so retry_remaining_s
+                # keeps counting down accurately
+                if self._now() >= team["retry_at"]:
+                    team = self._teams[token] = self._new_attempt()
             else:
-                # idempotent: re-calling start (e.g. page refresh) never
-                # regenerates state, it just re-checks the clock
                 self._expire_if_needed(token, team)
             return {"message": self._status_message(team), **self._view(team)}
 

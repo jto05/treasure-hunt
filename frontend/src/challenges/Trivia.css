@@ -35,6 +35,7 @@
 .challenge-button{
     font-family: "Darumadrop One", sans-serif;
     background: var(--accent);
+    color: var(--text);
     width: 40%;
     border-radius: .5rem;
     padding: .5rem;
