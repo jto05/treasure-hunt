@@ -8,7 +8,7 @@ from hunt.config import load_config
 from hunt.logging_setup import configure_logging
 from hunt.netinfo import ip_to_mac
 from hunt.state import GameStore
-from hunt.proximity import describe, STALE_AFTER_S
+from hunt.proximity import describe, STALE_AFTER_S, BAND_ORDER
 from hunt.progression import Progression
 from hunt.challenges import build
 from hunt.calibration import CalibrationStore
@@ -240,18 +240,23 @@ def create_app():
         logger.info("admin calibration sample node=%s mac=%s distance_m=%s", node, mac, distance_m)
         return jsonify({"ok": True, **calibration.view(node)})
 
-    # Set the in-range distance (meters) used to compute this node's
-    # in-range RSSI cutoff from its fitted curve.
-    @app.post("/admin/<node>/calibrate/in-range")
-    def admin_calibrate_in_range(node):
+    # Set this node's hot/warm/cool/cold band cutoffs, captured one per
+    # step of a guided walk (the frontend stages all 4 readings client
+    # side and submits them together here).
+    @app.post("/admin/<node>/calibrate/bands")
+    def admin_calibrate_bands(node):
         data = request.get_json(silent=True) or {}
-        distance_m = data.get("distance_m")
+        bands = {band: data.get(band) for band in BAND_ORDER}
 
-        if not isinstance(distance_m, (int, float)) or distance_m <= 0:
-            return jsonify({"error": "bad_distance"}), 400
+        if any(not isinstance(v, (int, float)) for v in bands.values()):
+            return jsonify({"error": "bad_bands"}), 400
 
-        calibration.set_in_range_distance(node, distance_m)
-        logger.info("admin set in-range distance node=%s distance_m=%s", node, distance_m)
+        try:
+            calibration.set_bands(node, bands)
+        except ValueError as e:
+            return jsonify({"error": "bad_order", "message": str(e)}), 400
+
+        logger.info("admin set bands node=%s bands=%s", node, bands)
         return jsonify({"ok": True, **calibration.view(node)})
 
     # Drop a node's calibration back to the uncalibrated defaults.

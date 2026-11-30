@@ -71,18 +71,31 @@ def test_capture_sample_rejects_bad_distance(client):
     assert r.get_json() == {"error": "bad_distance"}
 
 
-def test_set_in_range_distance(client):
+def test_set_bands_stores_the_captured_cutoffs(client):
     c = client.test_client()
-    r = c.post("/admin/A/calibrate/in-range", json={"distance_m": 2})
+    bands = {"at_node": -25, "hot": -40, "warm": -55, "cool": -70}
+    r = c.post("/admin/A/calibrate/bands", json=bands)
     assert r.status_code == 200, r.get_json()
-    assert r.get_json()["in_range_distance_m"] == 2
+
+    body = r.get_json()
+    assert body["calibrated"] is True
+    assert body["bands"] == bands
 
 
-def test_set_in_range_distance_rejects_bad_distance(client):
+def test_set_bands_rejects_non_numeric_values(client):
     c = client.test_client()
-    r = c.post("/admin/A/calibrate/in-range", json={"distance_m": "far"})
+    r = c.post("/admin/A/calibrate/bands", json={"at_node": -25, "hot": "warm?", "warm": -55, "cool": -70})
     assert r.status_code == 400
-    assert r.get_json() == {"error": "bad_distance"}
+    assert r.get_json() == {"error": "bad_bands"}
+
+
+def test_set_bands_rejects_out_of_order_capture(client):
+    c = client.test_client()
+    # "warm" is stronger than "hot" -- the walk wasn't far enough apart
+    bad_bands = {"at_node": -25, "hot": -40, "warm": -35, "cool": -70}
+    r = c.post("/admin/A/calibrate/bands", json=bad_bands)
+    assert r.status_code == 400
+    assert r.get_json()["error"] == "bad_order"
 
 
 def test_reset_clears_calibration(client):
