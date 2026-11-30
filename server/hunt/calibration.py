@@ -3,22 +3,20 @@ import math
 import os
 import threading
 
-from .proximity import RSSI_AT_1M, PATH_LOSS_EXPONENT, IN_RANGE_RSSI, rssi_to_meters
-
-# Distance implied by today's hardcoded IN_RANGE_RSSI under the default
-# model -- used as the in-range distance until an admin sets one
-# explicitly, so uncalibrated behavior matches what describe() has always
-# done.
-DEFAULT_IN_RANGE_DISTANCE_M = rssi_to_meters(IN_RANGE_RSSI, RSSI_AT_1M, PATH_LOSS_EXPONENT)
+from .proximity import RSSI_AT_1M, PATH_LOSS_EXPONENT, BAND_ORDER, DEFAULT_BANDS
 
 
 class CalibrationStore:
     """
-    Per-node RSSI-to-distance calibration, fit from admin-captured
-    (distance_m, rssi) samples. Same shape as hunt.state.GameStore: one
-    lock, atomic save-on-every-change.
+    Per-node RSSI calibration. Same shape as hunt.state.GameStore: one
+    lock, atomic save-on-every-change. Two independent, optional knobs
+    per node:
 
-    node -> {"samples": [{"distance_m", "rssi"}, ...], "in_range_distance_m": float|None}
+    - "bands": {"at_node", "hot", "warm", "cool"} RSSI cutoffs, captured
+      directly from a guided walk (hunt.proximity.describe's level/
+      in_range). No distance measuring involved.
+    - "samples": [{"distance_m", "rssi"}, ...] -- optional, improves the
+      "meters" estimate via a fitted rssi-vs-log(distance) curve.
     """
 
     def __init__(self, path="calibration.json"):
@@ -45,14 +43,28 @@ class CalibrationStore:
 
     def add_sample(self, node, distance_m, rssi):
         with self._lock:
-            entry = self._nodes.setdefault(node, {"samples": [], "in_range_distance_m": None})
+            entry = self._nodes.setdefault(node, {"samples": [], "bands": None})
             entry["samples"].append({"distance_m": distance_m, "rssi": rssi})
             self._save()
 
-    def set_in_range_distance(self, node, distance_m):
+    def set_bands(self, node, bands):
+        """
+        bands: {"at_node", "hot", "warm", "cool"} RSSI cutoffs, captured
+        one per guided-walk step. Must be strictly descending (closest
+        band strongest) or this raises ValueError -- the walk wasn't far
+        enough apart between two consecutive steps.
+        """
+        for warmer, colder in zip(BAND_ORDER, BAND_ORDER[1:]):
+            if bands[warmer] <= bands[colder]:
+                raise ValueError(
+                    f"'{colder}' ({bands[colder]} dBm) must be weaker than "
+                    f"'{warmer}' ({bands[warmer]} dBm) -- walk further apart "
+                    "between those two steps and recapture."
+                )
+
         with self._lock:
-            entry = self._nodes.setdefault(node, {"samples": [], "in_range_distance_m": None})
-            entry["in_range_distance_m"] = distance_m
+            entry = self._nodes.setdefault(node, {"samples": [], "bands": None})
+            entry["bands"] = dict(bands)
             self._save()
 
     def reset(self, node):
@@ -68,27 +80,23 @@ class CalibrationStore:
             samples = self._nodes.get(node, {}).get("samples", [])
         return self._fit(samples)
 
-    def in_range_rssi_for(self, node):
+    def bands_for(self, node):
         with self._lock:
-            in_range_distance_m = self._nodes.get(node, {}).get("in_range_distance_m")
-        if in_range_distance_m is None:
-            in_range_distance_m = DEFAULT_IN_RANGE_DISTANCE_M
-
-        rssi_at_1m, path_loss_exponent = self.model_for(node)
-        return rssi_at_1m - 10 * path_loss_exponent * math.log10(in_range_distance_m)
+            bands = self._nodes.get(node, {}).get("bands")
+        return dict(bands) if bands else dict(DEFAULT_BANDS)
 
     def view(self, node):
         with self._lock:
             entry = self._nodes.get(node, {})
             samples = list(entry.get("samples", []))
+            bands = entry.get("bands")
 
         rssi_at_1m, path_loss_exponent = self._fit(samples)
         return {
-            "calibrated": len(samples) > 0,
+            "calibrated": len(samples) > 0 or bands is not None,
             "rssi_at_1m": rssi_at_1m,
             "path_loss_exponent": path_loss_exponent,
-            "in_range_distance_m": entry.get("in_range_distance_m", None) or DEFAULT_IN_RANGE_DISTANCE_M,
-            "in_range_rssi": self.in_range_rssi_for(node),
+            "bands": dict(bands) if bands else dict(DEFAULT_BANDS),
             "samples": samples,
         }
 
