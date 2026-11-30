@@ -3,6 +3,12 @@
 <h1>Admin status</h1>
 <div id="out">loading...</div>
 <script>
+const BAND_ORDER = ["at_node", "hot", "warm", "cool"];
+const BAND_LABELS = {at_node: "at the node (closest)", hot: "hot", warm: "warm", cool: "cool"};
+
+let lastData = null;
+let wizards = {}; // node -> {mac, step, captured: {}} while a guided calibration is in progress
+
 async function poll() {
   const res = await fetch("/admin/status");
   const data = await res.json();
@@ -16,6 +22,7 @@ async function poll() {
 }
 
 function render(data) {
+  lastData = data;
   const now = Date.now() / 1000;
   let html = "";
 
@@ -58,24 +65,120 @@ function render(data) {
   document.getElementById("out").innerHTML = html;
 }
 
-// Builds the calibration panel for one node: current fitted curve +
-// in-range distance, captured samples, and the capture/in-range/reset
-// controls. Samples are captured from a mac's live RSSI reading -- never
-// typed in by hand -- so the mac dropdown only ever lists macs this node
-// is currently hearing.
+// Builds the calibration panel for one node: current bands, the guided
+// calibration wizard (or the button to start one), the optional distance
+// samples used for the meters estimate, and a reset button.
 function calibrationControls(node, readings, cal){
   if (!cal) return "";
 
   const macs = Object.keys(readings);
+
+  let html = "<div><strong>Bands: </strong>";
+  html += cal.calibrated ? "calibrated" : "using defaults";
+  html += " -- at node " + cal.bands.at_node + ", hot " + cal.bands.hot
+    + ", warm " + cal.bands.warm + ", cool " + cal.bands.cool + " dBm";
+  html += "</div>";
+
+  const wizard = wizards[node];
+  html += wizard ? bandWizardControls(node, readings, wizard) : startBandWizardControls(node, macs);
+  html += sampleControls(node, macs, cal);
+  html += "<div><button onclick=\"calibrateReset('" + node + "')\">Reset calibration</button></div>";
+
+  return html;
+}
+
+// The "Start guided calibration" button -- picking a mac first, since the
+// whole walk uses the same phone throughout.
+function startBandWizardControls(node, macs){
+  const macId = "wizard-mac-" + node;
+  let html = "<div>";
+  if (macs.length > 0) {
+    html += "<select id='" + macId + "'>";
+    for (const mac of macs) {
+      html += "<option value='" + mac + "'>" + mac + "</option>";
+    }
+    html += "</select> ";
+  } else {
+    html += "(no live devices on this node) ";
+  }
+  html += "<button" + (macs.length === 0 ? " disabled" : "")
+    + " onclick=\"startBandWizard('" + node + "', '" + macId + "')\">Start guided calibration</button>";
+  html += "</div>";
+  return html;
+}
+
+function startBandWizard(node, macId){
+  const mac = document.getElementById(macId).value;
+  wizards[node] = {mac, step: 0, captured: {}};
+  render(lastData);
+}
+
+// One step of the wizard: "walk to this band, then press Capture." Shows
+// the live reading so the admin can watch it settle before capturing.
+function bandWizardControls(node, readings, wizard){
+  const band = BAND_ORDER[wizard.step];
+  const reading = readings[wizard.mac];
+  const rssiText = reading ? reading.rssi + " dBm" : "no signal";
+
+  let html = "<div><strong>Guided calibration (step " + (wizard.step + 1) + " of " + BAND_ORDER.length + "): </strong>";
+  html += "walk to where you'd call it \"" + BAND_LABELS[band] + "\", then press Capture. ";
+  html += "Live reading for " + wizard.mac + ": " + rssiText;
+  html += "</div><div>";
+  html += "<button" + (reading ? "" : " disabled") + " onclick=\"captureBandStep('" + node + "')\">Capture " + band + "</button> ";
+  html += "<button onclick=\"cancelBandWizard('" + node + "')\">Cancel</button>";
+  html += "</div>";
+  return html;
+}
+
+async function captureBandStep(node){
+  const wizard = wizards[node];
+  const reading = lastData.nodes[node] && lastData.nodes[node][wizard.mac];
+  if (!reading) {
+    alert("No live signal for " + wizard.mac + " right now -- move back into range and try again.");
+    return;
+  }
+
+  wizard.captured[BAND_ORDER[wizard.step]] = reading.rssi;
+  wizard.step += 1;
+
+  if (wizard.step < BAND_ORDER.length) {
+    render(lastData);
+    return;
+  }
+
+  // all 4 bands captured -- commit them together
+  const res = await fetch("/admin/" + node + "/calibrate/bands", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(wizard.captured)
+  });
+
+  if (!res.ok){
+    const data = await res.json().catch(() => ({}));
+    alert("Unable to save calibration: " + (data.message || data.error || res.status) + " -- redo that last step.");
+    wizard.step -= 1; // let them recapture the step that broke the ordering
+    render(lastData);
+    return;
+  }
+
+  delete wizards[node];
+  await poll();
+}
+
+function cancelBandWizard(node){
+  delete wizards[node];
+  render(lastData);
+}
+
+// Distance samples are optional -- they only improve the "meters"
+// estimate, via a fitted curve. Captured from a mac's live RSSI reading,
+// never typed in by hand, so the mac dropdown only lists macs this node
+// is currently hearing.
+function sampleControls(node, macs, cal){
   const macId = "cal-mac-" + node;
   const distId = "cal-dist-" + node;
-  const inRangeId = "cal-inrange-" + node;
 
-  let html = "<div><strong>Calibration: </strong>";
-  html += cal.calibrated
-    ? "fit rssi_at_1m=" + cal.rssi_at_1m.toFixed(1) + " dBm, n=" + cal.path_loss_exponent.toFixed(2)
-    : "using defaults";
-  html += " -- in range within " + cal.in_range_distance_m.toFixed(1) + "m (rssi > " + cal.in_range_rssi.toFixed(1) + " dBm)";
+  let html = "<div><strong>Distance samples (optional, improves the meters estimate): </strong>";
+  html += "fit rssi_at_1m=" + cal.rssi_at_1m.toFixed(1) + " dBm, n=" + cal.path_loss_exponent.toFixed(2);
   html += "</div>";
 
   if (cal.samples.length > 0) {
@@ -97,20 +200,15 @@ function calibrationControls(node, readings, cal){
     html += "(no live devices on this node) ";
   }
   html += "<input id='" + distId + "' type='number' step='0.1' min='0.1' placeholder='distance (m)' size='6'> ";
-  html += "<button" + (macs.length === 0 ? " disabled" : "") + " onclick=\"calibrateSample('" + node + "', '" + macId + "', '" + distId + "')\">Capture sample</button>";
-  html += "</div>";
-
-  html += "<div>";
-  html += "<input id='" + inRangeId + "' type='number' step='0.1' min='0.1' placeholder='in-range distance (m)' size='6'> ";
-  html += "<button onclick=\"calibrateInRange('" + node + "', '" + inRangeId + "')\">Set in-range distance</button> ";
-  html += "<button onclick=\"calibrateReset('" + node + "')\">Reset calibration</button>";
+  html += "<button" + (macs.length === 0 ? " disabled" : "")
+    + " onclick=\"calibrateSample('" + node + "', '" + macId + "', '" + distId + "')\">Capture sample</button>";
   html += "</div>";
 
   return html;
 }
 
-// Captures one calibration sample for a node, using the selected mac's
-// live RSSI reading (the server looks it up -- not sent from here).
+// Captures one distance sample for a node, using the selected mac's live
+// RSSI reading (the server looks it up -- not sent from here).
 async function calibrateSample(node, macId, distId){
   const mac = document.getElementById(macId).value;
   const distance_m = parseFloat(document.getElementById(distId).value);
@@ -133,30 +231,8 @@ async function calibrateSample(node, macId, distId){
   await poll();
 }
 
-// Sets the in-range distance (meters) a node's fitted curve uses to
-// compute its in-range RSSI cutoff.
-async function calibrateInRange(node, inRangeId){
-  const distance_m = parseFloat(document.getElementById(inRangeId).value);
-  if (!distance_m || distance_m <= 0) {
-    alert("Enter an in-range distance in meters first.");
-    return;
-  }
-
-  const res = await fetch("/admin/" + node + "/calibrate/in-range", {
-    method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({distance_m})
-  });
-
-  if (!res.ok){
-    const data = await res.json().catch(() => ({}));
-    alert("Unable to set in-range distance: " + (data.error || res.status));
-    return;
-  }
-
-  await poll();
-}
-
-// Drops a node's calibration back to the uncalibrated defaults.
+// Drops a node's calibration (bands and distance samples) back to the
+// uncalibrated defaults.
 async function calibrateReset(node){
   if (!confirm("Reset calibration for node " + node + "?")){
     return;
@@ -168,6 +244,7 @@ async function calibrateReset(node){
     return;
   }
 
+  delete wizards[node];
   await poll();
 }
 
@@ -226,7 +303,7 @@ async function deregisterTeam(mac){
   await poll();
 
 }
-  
+
 
 poll();
 setInterval(poll, 1500);
