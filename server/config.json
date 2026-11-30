@@ -10,6 +10,7 @@
       "initial_time_s": 10,
       "bonus_s": 5,
       "required_correct": 5,
+      "retry_cooldown_s": 10,
       "questions": [
         {"question": "Which media access protocol does classic Ethernet use?", "choices": ["CSMA/CA", "CSMA/CD", "Token passing", "Synchronous TDM"], "answer": "CSMA/CD"},
         {"question": "In the OSI model, the unit of data at the Data Link layer is called a...", "choices": ["Packet", "Message", "Frame", "Segment"], "answer": "frame"},
