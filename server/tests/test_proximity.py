@@ -1,4 +1,4 @@
-from hunt.proximity import describe, rssi_to_meters, RSSI_AT_1M, PATH_LOSS_EXPONENT, IN_RANGE_RSSI, STALE_AFTER_S
+from hunt.proximity import describe, rssi_to_meters, RSSI_AT_1M, PATH_LOSS_EXPONENT, DEFAULT_BANDS, STALE_AFTER_S
 
 
 def test_no_reading_is_no_signal():
@@ -16,21 +16,39 @@ def test_default_model_matches_module_constants():
 
     assert result["status"] == "ok"
     assert result["meters"] == round(rssi_to_meters(-40, RSSI_AT_1M, PATH_LOSS_EXPONENT))
-    assert result["in_range"] == (-40 > IN_RANGE_RSSI)
+    assert result["level"] == "hot"
+    assert result["in_range"] == (-40 > DEFAULT_BANDS["hot"])
 
 
-def test_model_override_changes_meters_and_in_range():
+def test_model_override_changes_meters_level_and_in_range():
     reading = {"rssi": -40, "received_at": 100}
 
     default = describe(reading, now=100)
     calibrated = describe(
         reading,
-        model={"rssi_at_1m": -30, "path_loss_exponent": 4, "in_range_rssi": -35},
+        model={
+            "rssi_at_1m": -30,
+            "path_loss_exponent": 4,
+            "bands": {"at_node": -20, "hot": -35, "warm": -60, "cool": -75},
+        },
         now=100,
     )
 
     # a steeper path-loss exponent means the same rssi maps to a shorter
     # distance than the default model would give
     assert calibrated["meters"] < default["meters"]
-    # -40 is weaker than the calibrated in-range cutoff of -35
+    # -40 is weaker than the calibrated hot cutoff of -35 -- drops to warm
+    assert calibrated["level"] == "warm"
     assert calibrated["in_range"] is False
+
+
+def test_at_node_is_the_closest_band():
+    reading = {"rssi": -10, "received_at": 100}
+    assert describe(reading, now=100)["level"] == "at node"
+
+
+def test_cold_is_below_every_band():
+    reading = {"rssi": -90, "received_at": 100}
+    result = describe(reading, now=100)
+    assert result["level"] == "cold"
+    assert result["in_range"] is False
